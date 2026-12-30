@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Calculator</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page:#dfe5ea; --body:#34495e; --lcd:#c9d8b6; --ink:#1d2a1a;
+    --key:#f4f6f8; --keytext:#1f2d3a; --fn:#5d7690; --fntext:#fff;
+    --eq:#f28c28; --eqtext:#1f1300; --text:#1f2d3a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --page:#141a20; --body:#263340; --lcd:#aebf9b;
+      --key:#3a4857; --keytext:#f2f5f7; --fn:#4a627a; --text:#e6ebef; }
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { min-height:100vh; display:flex; flex-wrap:wrap; gap:20px; justify-content:center;
+    align-items:center; align-content:center; padding:16px; background:var(--page);
+    color:var(--text); font-family:system-ui,sans-serif; }
+  main { width:100%; max-width:400px; background:var(--body); padding:16px; border-radius:22px; }
+  .screen { background:var(--lcd); color:var(--ink); border-radius:10px; padding:12px;
+    text-align:right; font-family:ui-monospace,Consolas,monospace; margin-bottom:12px; }
+  #expr { min-height:28px; font-size:18px; overflow-wrap:anywhere; }
+  #result { min-height:48px; font-size:36px; font-weight:700; overflow-wrap:anywhere; }
+  .keys { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
+  button { font:inherit; font-size:17px; border:0; border-radius:9px; padding:13px 0; cursor:pointer;
+    background:var(--key); color:var(--keytext); }
+  button:active { transform:translateY(2px); }
+  button:focus-visible { outline:3px solid var(--eq); }
+  .fn { background:var(--fn); color:var(--fntext); font-size:15px; }
+  .eq { background:var(--eq); color:var(--eqtext); font-weight:700; }
+  aside { width:100%; max-width:240px; }
+  aside h2 { font-size:18px; margin-bottom:8px; }
+  #history button { width:100%; text-align:right; margin-bottom:6px; padding:8px 10px;
+    font-size:14px; overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <div class="screen" aria-live="polite">
+    <div id="expr"></div>
+    <div id="result">0</div>
+  </div>
+  <div class="keys" id="keys"></div>
+</main>
+<aside>
+  <h2>History</h2>
+  <div id="history">No calculations yet.</div>
+</aside>
+
+<script>
+// [label, value, class]
+const layout = [
+  ['DEG','mode','fn'],['MC','mc','fn'],['MR','mr','fn'],['M+','m+','fn'],['M−','m-','fn'],
+  ['sin','sin(','fn'],['cos','cos(','fn'],['tan','tan(','fn'],['log','log(','fn'],['ln','ln(','fn'],
+  ['sin⁻¹','asin(','fn'],['cos⁻¹','acos(','fn'],['tan⁻¹','atan(','fn'],['√','√(','fn'],['∛','∛(','fn'],
+  ['x²','^2','fn'],['xʸ','^','fn'],['1/x','^-1','fn'],['n!','!','fn'],['|x|','abs(','fn'],
+  ['(','(','fn'],[')',')','fn'],['%','%','fn'],['AC','clear','fn'],['⌫','back','fn'],
+  ['7','7'],['8','8'],['9','9'],['÷','÷'],['π','π','fn'],
+  ['4','4'],['5','5'],['6','6'],['×','×'],['e','e','fn'],
+  ['1','1'],['2','2'],['3','3'],['−','−'],['Ans','Ans','fn'],
+  ['0','0'],['.','.'],['±','neg'],['+','+'],['=','=','eq']
+];
+
+const $ = id => document.getElementById(id);
+let tokens = [], ans = 0, memory = 0, degrees = true, done = false, history = [];
+
+layout.forEach(([label, value, cls]) => {
+  const b = document.createElement('button');
+  b.textContent = label;
+  if (cls) b.className = cls;
+  b.onclick = () => { press(value); if (value === 'mode') b.textContent = degrees ? 'DEG' : 'RAD'; };
+  $('keys').appendChild(b);
+});
+
+function press(v) {
+  if (v === 'mode') { degrees = !degrees; preview(); return; }
+  if (v === 'clear') { tokens = []; done = false; }
+  else if (v === 'back') { tokens.pop(); done = false; }
+  else if (v === '=') return equals();
+  else if (v === 'mc') { memory = 0; return; }
+  else if (v === 'm+' || v === 'm-') {
+    try { const n = tokens.length ? evaluate(tokens) : ans; memory += v === 'm+' ? n : -n; }
+    catch (e) { $('result').textContent = e.message; }
+    return;
+  }
+  else if (v === 'mr') { add(String(memory)); }
+  else if (v === 'neg') {
+    if (done) { tokens = ['−', 'Ans']; done = false; }
+    else if (tokens[0] === '−' && tokens[1] === '(' && tokens[tokens.length - 1] === ')') tokens = tokens.slice(2, -1);
+    else if (tokens.length) tokens = ['−', '(', ...tokens, ')'];
+    else tokens = ['−'];
+  }
+  else add(v);
+  show();
+}
+
+function add(v) {
+  if (done) {
+    const continues = ['+','−','×','÷','^','^2','^-1','!','%'].includes(v);
+    tokens = continues ? ['Ans'] : [];
+    done = false;
+  }
+  if (v === '^2') tokens.push('^', '2');
+  else if (v === '^-1') tokens.push('^', '−', '1');
+  else tokens.push(v);
+}
+
+function show() {
+  $('expr').textContent = tokens.join('');
+  preview();
+}
+
+function preview() {
+  if (!tokens.length) { $('result').textContent = '0'; return; }
+  try { $('result').textContent = format(evaluate(tokens)); }
+  catch { $('result').textContent = ''; }
+}
+
+function equals() {
+  if (!tokens.length || done) return;
+  try {
+    const value = evaluate(tokens);
+    const text = tokens.join('');
+    ans = value; done = true;
+    $('expr').textContent = text + ' =';
+    $('result').textContent = format(value);
+    history.unshift({ text, value });
+    history = history.slice(0, 10);
+    drawHistory();
+  } catch (e) {
+    $('result').textContent = e.message;
+  }
+}
+
+function drawHistory() {
+  $('history').textContent = '';
+  history.forEach(h => {
+    const b = document.createElement('button');
+    b.textContent = h.text + ' = ' + format(h.value);
+    b.onclick = () => { if (done) { tokens = []; done = false; } tokens.push('(', String(h.value), ')'); show(); };
+    $('history').appendChild(b);
+  });
+}
+
+function format(n) {
+  return String(parseFloat(n.toPrecision(12)));
+}
+
+// Safe math parser (no eval)
+function evaluate(list) {
+  // join typed digits into whole numbers
+  const t = [];
+  let num = '';
+  const flush = () => {
+    if (num) {
+      const n = Number(num);
+      if (Number.isNaN(n)) throw Error('Invalid number');
+      t.push(n); num = '';
+    }
+  };
+  for (const x of list) {
+    if (/^[0-9.]$/.test(x)) num += x;
+    else { flush(); t.push(x); }
+  }
+  flush();
+
+  let i = 0;
+  const rad = x => degrees ? x * Math.PI / 180 : x;
+  const deg = x => degrees ? x * 180 / Math.PI : x;
+  const clean = x => Math.abs(x) < 1e-12 ? 0 : x;
+  const funcs = {
+    'sin(': x => clean(Math.sin(rad(x))),
+    'cos(': x => clean(Math.cos(rad(x))),
+    'tan(': x => {
+      if (Math.abs(Math.cos(rad(x))) < 1e-12) throw Error('Undefined');
+      return clean(Math.tan(rad(x)));
+    },
+    'asin(': x => deg(Math.asin(x)),
+    'acos(': x => deg(Math.acos(x)),
+    'atan(': x => deg(Math.atan(x)),
+    'log(': Math.log10, 'ln(': Math.log, '√(': Math.sqrt, '∛(': Math.cbrt, 'abs(': Math.abs, '(': x => x
+  };
+
+  function expression() {
+    let value = term().value;
+    while (t[i] === '+' || t[i] === '−') {
+      const op = t[i++];
+      const right = term();
+      // 200 + 10% means 200 + 10% of 200
+      const r = right.percent ? value * right.value : right.value;
+      value = op === '+' ? value + r : value - r;
+    }
+    return value;
+  }
+
+  function term() {
+    let left = unary();
+    while (i < t.length && !['+','−',')'].includes(t[i])) {
+      let op = '×';
+      if (t[i] === '×' || t[i] === '÷') op = t[i++];
+      const right = unary().value;
+      if (op === '÷' && right === 0) throw Error("Can't divide by 0");
+      left = { value: op === '×' ? left.value * right : left.value / right, percent: false };
+    }
+    return left;
+  }
+
+  function unary() {
+    if (t[i] === '−') { i++; const u = unary(); return { value: -u.value, percent: u.percent }; }
+    return power();
+  }
+
+  function power() {
+    const base = postfix();
+    if (t[i] === '^') {
+      i++;
+      return { value: Math.pow(base.value, unary().value), percent: false };
+    }
+    return base;
+  }
+
+  function postfix() {
+    let value = primary(), percent = false;
+    while (t[i] === '!' || t[i] === '%') {
+      if (t[i++] === '%') { value /= 100; percent = true; }
+      else {
+        if (value < 0 || !Number.isInteger(value) || value > 170) throw Error('Factorial: 0 to 170');
+        let f = 1;
+        for (let k = 2; k <= value; k++) f *= k;
+        value = f;
+      }
+    }
+    return { value, percent };
+  }
+
+  function primary() {
+    const x = t[i++];
+    if (typeof x === 'number') return x;
+    if (x === 'π') return Math.PI;
+    if (x === 'e') return Math.E;
+    if (x === 'Ans') return ans;
+    if (funcs[x]) {
+      const inner = expression();
+      if (t[i] === ')') i++; // missing ")" at the end is OK
+      return funcs[x](inner);
+    }
+    // numbers recalled from memory or history
+    if (typeof x === 'string' && x !== '' && !Number.isNaN(Number(x))) return Number(x);
+    throw Error('Incomplete');
+  }
+
+  const result = expression();
+  if (i < t.length) throw Error('Syntax error');
+  if (!Number.isFinite(result)) throw Error('Math error');
+  return result;
+}
+
+// Keyboard support
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const map = { '*':'×', '/':'÷', '-':'−', 'Enter':'=', '=':'=', 'Backspace':'back', 'Escape':'clear' };
+  const key = map[e.key] || e.key;
+  if (/^[0-9.+^()!%]$/.test(key) || Object.values(map).includes(key)) {
+    e.preventDefault();
+    press(key);
+  }
+});
+</script>
+</body>
+</html>
